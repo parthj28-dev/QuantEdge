@@ -25,6 +25,13 @@ try:  # installed package (pip install -e .) or, on a host that only installs re
 except ModuleNotFoundError:  # pragma: no cover
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+# A hosted app keeps running when new code is pushed, with the old library still in memory.
+# If the version on disk differs from the loaded one, forget the old modules so they load again.
+_init_file = Path(__file__).resolve().parents[1] / "src" / "quantedge" / "__init__.py"
+if _init_file.exists() and f'"{sys.modules["quantedge"].__version__}"' not in _init_file.read_text(encoding="utf-8"):
+    for _module in [m for m in sys.modules if m == "quantedge" or m.startswith("quantedge.")]:
+        del sys.modules[_module]
+
 from quantedge import __version__, charts
 from quantedge import fundamentals as fund
 from quantedge import performance as ppm
