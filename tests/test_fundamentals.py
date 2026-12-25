@@ -121,8 +121,9 @@ def test_dividend_estimate_uses_the_ddm_and_skips_low_payers():
 
 def test_peer_estimates_use_the_median():
     peers = [build(price=p) for p in (90, 180, 900)]          # P/E 10, 20, 100
-    pe, ev = fund.peer_estimates(build(), peers)
+    pe, pb, ev = fund.peer_estimates(build(), peers)
     assert pe.value == pytest.approx(20 * 9)
+    assert pb.value == pytest.approx(180 / 45 * 45)
     assert ev.value == pytest.approx(180)                     # identical companies => the median peer's price
     assert not fund.peer_estimates(build(), [])[0].used
 
@@ -132,7 +133,7 @@ def test_banks_skip_cash_flow_and_use_book_value():
     assert bank.missing == ()
     estimates = {e.method: e for e in fund.estimate_values(bank, [bank], **SETTINGS)}
     assert not estimates[fund.CASH_FLOW].used and "banks" in estimates[fund.CASH_FLOW].reason
-    assert estimates["Peers' P/B"].value == pytest.approx(100)
+    assert estimates["Peers' P/B"].value == pytest.approx(100) and "Peers' EV/EBITDA" not in estimates
 
 
 def test_missing_line_is_reported_never_zero_and_can_be_typed_in():
@@ -155,7 +156,7 @@ def test_loss_and_negative_cash_flow_give_reasons_not_numbers():
 
 def test_impossible_growth_is_reported_per_method():
     estimates = fund.estimate_values(build(), [build()], growth=0.05, years=5, long_run_growth=0.12, cost_of_equity=0.12)
-    assert [e.used for e in estimates] == [False, False, True, True]
+    assert [e.used for e in estimates] == [False, False, True, True, True]
     assert "must exceed" in estimates[1].reason
 
 

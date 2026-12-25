@@ -102,6 +102,7 @@ def test_company_valuation_needs_no_typed_numbers(fake_company):
     assert error_texts(at) == []
     metrics = {m.label: m.value for m in at.metric}
     assert metrics["Share price"] == "₹100.00" and metrics["Profit per share"] == "₹9.00"
+    assert metrics["Book value per share"] == "₹45.00" and metrics["Price ÷ book value (P/B)"] == "2.2×"
     assert "to" in metrics["Estimated value"]
     assert len(at.get("plotly_chart")) == 1
     assert any("WIPRO.NS skipped" in c.value for c in at.caption)     # one failed peer does not stop the page
