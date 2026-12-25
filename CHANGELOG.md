@@ -2,6 +2,12 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [3.2.0] — 2026-12-25
+
+### Added
+- Price to book: P/B and book value per share in the company summary, and peers' P/B as a valuation method for
+  every company (previously financial companies only).
+
 ## [3.1.1] — 2026-12-25
 
 ### Added
