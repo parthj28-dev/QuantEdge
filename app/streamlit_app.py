@@ -779,14 +779,18 @@ def company_valuation() -> None:
     def text(x: float, form: str) -> str:
         return form.format(x) if np.isfinite(x) else "n/a"
 
-    c = st.columns(5)
+    c = [*st.columns(4), *st.columns(4)]
     c[0].metric("Share price", f"{cur}{company.price:,.2f}")
     c[1].metric("Profit per share", f"{cur}{company.eps:,.2f}", help="Net profit ÷ number of shares (EPS).")
     c[2].metric("Price ÷ profit (P/E)", text(ratios["P/E"], "{:.1f}×"),
                 help="How many years of today's profit you pay for one share.")
-    c[3].metric("Dividend, last 12 months", f"{cur}{company.dividend_per_share:,.2f}")
-    c[4].metric("Return on equity", text(company.roe, "{:.1%}"),
+    c[3].metric("Return on equity", text(company.roe, "{:.1%}"),
                 help="Profit earned each year on shareholders' money (ROE).")
+    c[4].metric("Book value per share", f"{cur}{company.book_value_per_share:,.2f}",
+                help="What the company owns minus what it owes, per share.")
+    c[5].metric("Price ÷ book value (P/B)", text(ratios["P/B"], "{:.1f}×"),
+                help="What you pay for each 1 of book value. A high P/B is normal when return on equity is high.")
+    c[6].metric("Dividend, last 12 months", f"{cur}{company.dividend_per_share:,.2f}")
     for note in company.notes:
         st.caption(note)
     if company.missing:
@@ -883,6 +887,7 @@ def company_valuation() -> None:
   because money later is worth less than money now. Debt is taken off and the rest is divided by the shares.
 - **Future dividends:** the same idea, using only the dividends paid to you.
 - **Peers' ratios:** if similar companies sell for 25 times profit, what would this one sell for at 25 times?
+  The same is done with book value (P/B) and with EBITDA.
 """)
         rate, how = fund.wacc(company, k)
         for e in estimates:
