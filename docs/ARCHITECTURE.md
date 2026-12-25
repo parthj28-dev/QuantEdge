@@ -261,7 +261,7 @@ the download is refused. Missing lines stay `NaN` and are listed.
 |---|---|---|
 | Future cash flows | mean FCFF of up to 3 years, grown 5 years, at WACC; less net debt and minority interest | financial company, missing lines, mean FCFF ≤ 0 |
 | Future dividends | two-stage DDM on 12-month dividends | no dividend, or payout < 25 % (shown, not counted) |
-| Peers' ratios | median peer P/E and EV/EBITDA (P/B for financials) × own figure | no peers, or own figure ≤ 0 |
+| Peers' ratios | median peer P/E, P/B and EV/EBITDA (no EV/EBITDA for financials) × own figure | no peers, or own figure ≤ 0 |
 
 Starting assumptions: growth = past sales CAGR within 0–15 %; k = rf + β × 7 % with β from 3 years of daily returns.
 WACC uses market-value weights and interest / total debt. Implied growth solves the cash-flow method for today's price.
@@ -335,6 +335,7 @@ recovers both betas exactly on noiseless data, collinear regressors raise `Estim
 | v2.0 / v2.1 | Ledoit-Wolf, Black-Litterman, risk-based portfolios, SMA indicators, cash, trend filter | — |
 | **v3.0.0** | v2.x features rebuilt from this specification (the v2.x commits are no longer on `main`), plus valuation, technical analysis, performance measurement, OHLCV data, 11-tab dashboard | 371 |
 | **v3.1.1** | Company data download, company valuation page, plain-language dashboard | 399 |
+| **v3.2.0** | Price to book for every company | 399 |
 
 ---
 
