@@ -26,6 +26,7 @@ except ModuleNotFoundError:  # pragma: no cover
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from quantedge import __version__, charts
+from quantedge import fundamentals as fund
 from quantedge import performance as ppm
 from quantedge import technical as ta
 from quantedge import valuation as fa
@@ -120,6 +121,47 @@ def styled(table: pd.DataFrame, pct_cols=(), num_cols=(), int_cols=(), money_col
     return table.style.format(fmt, na_rep="undefined")
 
 
+# Plain-language headers (and hover help) for the columns the library returns.
+COLUMN_HELP = {
+    "annual_return": ("Average yearly return", "Arithmetic mean of daily returns × 252."),
+    "cagr": ("Actual yearly growth", "CAGR: the compounded growth an investor really experienced."),
+    "volatility": ("Risk (volatility)", "How much returns swing in a typical year. Higher = riskier."),
+    "sharpe": ("Return per unit of risk (Sharpe)", "Return above the risk-free rate ÷ volatility. Higher is better."),
+    "max_drawdown": ("Worst fall", "Largest drop from a peak to the following low."),
+    "observations": ("Days/periods used", None),
+    "beta": ("Beta", "1 = moves with the market. Above 1 swings more, below 1 swings less."),
+    "beta_std_error": ("Beta: margin of error", "Standard error of the beta estimate."),
+    "r_squared": ("Explained by market (R²)", "Share of the movement that comes from the market."),
+    "alpha_annual": ("Alpha per year", "Return not explained by market risk."),
+    "residual_volatility": ("Company-specific risk", "Volatility left after removing market movements."),
+    "historical_return": ("Past return", None),
+    "capm_expected_return": ("Expected return (CAPM)", "Risk-free rate + beta × market risk premium."),
+    "expected_return": ("Expected return", None),
+    "diversification_ratio": ("Diversification ratio", "Above 1 means the mix is less risky than its parts."),
+    "total_costs": ("Trading costs", None), "annual_turnover": ("Yearly turnover", "How much is traded each year."),
+    "rebalances": ("Rebalances", None), "skipped_rebalances": ("Skipped rebalances", None),
+    "treynor": ("Return per unit of beta (Treynor)", None),
+    "jensen_alpha": ("Jensen's alpha", "Return above what CAPM predicts for this beta."),
+    "alpha_t_stat": ("Alpha t-statistic", "Beyond ±2 is unlikely to be luck."),
+    "information_ratio": ("Information ratio", "Return above the benchmark ÷ tracking error."),
+    "tracking_error": ("Tracking error", "How far returns stray from the benchmark."),
+    "m_squared": ("M²", "Return if the portfolio had the benchmark's risk."),
+    "growth": ("Growth", None), "discount_factor": ("Discount factor", "What ₹1 in that year is worth today."),
+    "present_value": ("Worth today", None), "peer_multiple": ("Peer ratio", None),
+    "company_metric": ("Company figure", None), "implied_price": ("Implied price", None),
+    "upside": ("Gap to price", None), "signal": ("Signal", None), "note": ("Note", None),
+    "distance_from_slow": ("Distance from slow average", None), "price": ("Price", None),
+}
+
+
+def show_table(table, **kwargs):
+    """st.dataframe with readable headers; the underlying data keep their names."""
+    frame = getattr(table, "data", table)
+    config = {c: st.column_config.Column(COLUMN_HELP[c][0], help=COLUMN_HELP[c][1])
+              for c in frame.columns if c in COLUMN_HELP}
+    return st.dataframe(table, column_config=config, **kwargs)
+
+
 def pct_input(label: str, value: float, *, key: str, min_value: float = -50.0, max_value: float = 100.0,
               step: float = 0.5, help: str | None = None) -> float:
     """Percent number input returning a decimal."""
@@ -134,6 +176,20 @@ def cached_fetch(tickers: tuple[str, ...], start: str, end: str) -> PriceData:
 @st.cache_data(ttl=3600, show_spinner="Downloading daily candles…")
 def cached_ohlcv(ticker: str, start: str, end: str) -> OHLCVData:
     return fetch_ohlcv(ticker, start, end)
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner="Getting the company's accounts…")
+def cached_fundamentals(ticker: str) -> fund.Fundamentals:
+    return fund.fetch_fundamentals(ticker)
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner="Measuring how the share moves with the market…")
+def cached_beta(ticker: str, index: str, day: str) -> float:
+    """Beta from 3 years of daily returns, using the same CAPM regression as the CAPM tab."""
+    end = pd.Timestamp(day)
+    prices = fetch_prices([ticker, index], end - pd.DateOffset(years=3), end).prices
+    returns = simple_returns(prices)
+    return float(capm_analysis(returns[[ticker]], returns[index], rf_annual=0.065).table.loc[ticker, "beta"])
 
 
 @st.cache_data(show_spinner="Tracing the efficient frontier…")
@@ -161,7 +217,8 @@ def cached_backtests(returns: pd.DataFrame, names: tuple[str, ...], lookback: in
 # Sidebar: data and assumptions
 # --------------------------------------------------------------------------- #
 with st.sidebar:
-    st.header("1 · Data")
+    st.header("Shares to study")
+    st.caption("For every tab except Valuation, which gets its own data.")
     source = st.radio("Source", ["Yahoo Finance", "Upload CSV"], horizontal=True)
 
     if source == "Yahoo Finance":
@@ -198,27 +255,29 @@ with st.sidebar:
                 except QuantEdgeError as exc:
                     st.error(str(exc))
 
-    st.header("2 · Assumptions")
+    st.header("Settings")
     rf = st.number_input(
         "Risk-free rate (% per year)", min_value=-5.0, max_value=50.0, value=6.5, step=0.25,
         help="Placeholder assumption — set it to the current yield on a short-term government bill.",
     ) / 100
-    cap = st.slider("Maximum weight per asset (%)", 5, 100, 40, step=5) / 100
-    cov_label = st.radio("Covariance estimate", list(COV_CHOICES), horizontal=True,
-                         help="Ledoit-Wolf shrinks the noisy sample covariance towards a simple target.")
-    cov_method = COV_CHOICES[cov_label]
-    mu_source = st.radio("Expected returns for optimisation", ["Historical mean", "CAPM", "Black-Litterman"],
-                         help="CAPM needs a benchmark. Black-Litterman is set up in the Estimation tab.")
-    premium_mode = st.radio("Market risk premium (CAPM)", ["Historical (benchmark)", "Custom"])
-    custom_premium = None
-    if premium_mode == "Custom":
-        custom_premium = st.number_input("Market risk premium (% per year)", -10.0, 30.0, 6.0, 0.5) / 100
+    with st.expander("More settings (optimiser and CAPM)"):
+        cap = st.slider("Maximum weight per asset (%)", 5, 100, 40, step=5) / 100
+        cov_label = st.radio("Covariance estimate", list(COV_CHOICES), horizontal=True,
+                             help="Ledoit-Wolf shrinks the noisy sample covariance towards a simple target.")
+        cov_method = COV_CHOICES[cov_label]
+        mu_source = st.radio("Expected returns for optimisation", ["Historical mean", "CAPM", "Black-Litterman"],
+                             help="CAPM needs a benchmark. Black-Litterman is set up in the Estimation tab.")
+        premium_mode = st.radio("Market risk premium (CAPM)", ["Historical (benchmark)", "Custom"])
+        custom_premium = None
+        if premium_mode == "Custom":
+            custom_premium = st.number_input("Market risk premium (% per year)", -10.0, 30.0, 6.0, 0.5) / 100
 
 
 # --------------------------------------------------------------------------- #
 # Main page
 # --------------------------------------------------------------------------- #
-st.title("QuantEdge — Portfolio Risk & Optimization Lab")
+st.title("QuantEdge")
+st.markdown("Find out what a company is worth, how risky your shares are, and how to split money between them.")
 st.caption(
     f"v{__version__} · Research and educational tool. Results describe historical data under stated "
     "assumptions; they are not forecasts and not investment advice."
@@ -231,10 +290,33 @@ TAB_NAMES = ["Overview", "Risk", "CAPM", "Estimation", "Optimisation", "Backtest
 (tab_overview, tab_risk, tab_capm, tab_est, tab_opt, tab_bt, tab_trend,
  tab_ta, tab_fa, tab_ppm, tab_method) = st.tabs(TAB_NAMES)
 
+TAB_INTROS = {
+    "Risk": "**Do these shares move together?** Close to 1 = they rise and fall together, so holding both spreads "
+            "little risk. Close to 0 = they move independently.",
+    "CAPM": "**How sensitive is each share to the market?** Beta above 1 swings more than the market; below 1, less.",
+    "Estimation": "**Advanced.** Makes the inputs of the optimiser steadier, and lets you add your own views.",
+    "Optimisation": "**How could the money be split between these shares?** Compares six ways of choosing weights.",
+    "Backtest": "**How would each way of splitting the money have done in the past?** Press *Run backtest*.",
+    "Trend": "**Is the price above or below its average?** Above the slow average is usually read as an uptrend.",
+    "Technical": "**What do the common chart indicators say right now?**",
+    "Performance": "**Was the return worth the risk taken?** Compares each share with the market.",
+}
+for _tab, _name in zip((tab_risk, tab_capm, tab_est, tab_opt, tab_bt, tab_trend, tab_ta, tab_ppm),
+                       TAB_INTROS):
+    with _tab:
+        st.markdown(TAB_INTROS[_name])
+
 if dataset is None:
-    st.info("Choose tickers and dates in the sidebar, then press **Load data**. "
-            "The **Valuation** tab and the summary-statistics mode of **Performance** work without data.")
-    for tab in (tab_overview, tab_risk, tab_capm, tab_est, tab_opt, tab_bt, tab_trend, tab_ta):
+    with tab_overview:
+        st.subheader("What do you want to do?")
+        st.markdown("""
+- **Find out what one company is worth** → open the **Valuation** tab and pick a company. Nothing else to set up.
+- **Study a group of shares** → press **Load data** in the sidebar (five large Indian companies are filled in),
+  then read the tabs from left to right.
+- **Check a course problem** → use **Valuation → Textbook calculator** or **Performance → From summary statistics**.
+""")
+        st.info("Press **Load data** in the sidebar to fill the other tabs.")
+    for tab in (tab_risk, tab_capm, tab_est, tab_opt, tab_bt, tab_trend, tab_ta):
         with tab:
             st.caption("Load data in the sidebar to use this tab.")
     data = report = benchmark = all_returns = asset_returns = bench_returns = None
@@ -277,7 +359,7 @@ if dataset is not None:
         with guarded("Performance statistics"):
             stats = performance_summary(all_returns, rf_annual=rf)
             st.subheader("Historical statistics")
-            st.dataframe(styled(stats, pct_cols=["annual_return", "cagr", "volatility", "max_drawdown"],
+            show_table(styled(stats, pct_cols=["annual_return", "cagr", "volatility", "max_drawdown"],
                                 num_cols=["sharpe"], int_cols=["observations"]))
             st.caption(f"Annualised with {TRADING_DAYS_PER_YEAR} trading days. 'annual_return' is the "
                        "arithmetic mean × 252 (optimiser input); CAGR is the compounded growth actually "
@@ -290,7 +372,7 @@ if dataset is not None:
             corr = correlation_matrix(all_returns)
             st.plotly_chart(charts.correlation_heatmap(corr, mode=mode), width="stretch")
             with st.expander("Correlation table"):
-                st.dataframe(corr.style.format("{:.3f}", na_rep="undefined"))
+                show_table(corr.style.format("{:.3f}", na_rep="undefined"))
 
 # --- CAPM --------------------------------------------------------------------- #
     with tab_capm:
@@ -306,7 +388,7 @@ if dataset is not None:
                 st.caption(f"{capm_result.n_observations} aligned daily returns · {premium_label} "
                            f"{capm_result.market_premium:.2%} · rf (arithmetic annual) "
                            f"{annual_arithmetic_risk_free(rf):.2%}")
-                st.dataframe(styled(
+                show_table(styled(
                     capm_result.table[["beta", "beta_std_error", "r_squared", "alpha_annual",
                                        "residual_volatility", "historical_return", "capm_expected_return"]],
                     pct_cols=["alpha_annual", "residual_volatility", "historical_return", "capm_expected_return"],
@@ -393,9 +475,9 @@ if dataset is not None:
                 table.insert(1, "CAPM", capm_result.table["capm_expected_return"])
             st.plotly_chart(charts.expected_returns_chart(table, mode=mode), width="stretch")
             with st.expander("Expected returns table"):
-                st.dataframe(styled(table, pct_cols=list(table.columns)))
+                show_table(styled(table, pct_cols=list(table.columns)))
             if len(bl_result.views):
-                st.dataframe(styled(bl_result.views.set_index("label"),
+                show_table(styled(bl_result.views.set_index("label"),
                                     pct_cols=["value", "confidence", "prior_implied", "posterior_implied"]))
 
 # --- Optimisation --------------------------------------------------------------- #
@@ -442,12 +524,12 @@ if dataset is not None:
             left, right = st.columns([3, 2])
             with left:
                 st.subheader("Portfolios (ex-ante, from the estimates)")
-                st.dataframe(styled(summary, pct_cols=["expected_return", "volatility"],
+                show_table(styled(summary, pct_cols=["expected_return", "volatility"],
                                     num_cols=["sharpe", "diversification_ratio"]))
                 weights = pd.DataFrame({name: p.weights for name, p in portfolios.items()})
                 st.plotly_chart(charts.allocation_bar(weights, mode=mode), width="stretch")
                 with st.expander("Weights table"):
-                    st.dataframe(styled(weights, pct_cols=list(weights.columns)))
+                    show_table(styled(weights, pct_cols=list(weights.columns)))
             with right:
                 pick = st.selectbox("Allocation of", list(portfolios))
                 st.plotly_chart(charts.allocation_pie(portfolios[pick].weights, mode=mode, title=pick),
@@ -476,7 +558,7 @@ if dataset is not None:
                 for note in frontier.notes:
                     st.warning(note)
                 with st.expander("Frontier table"):
-                    st.dataframe(styled(pd.concat([frontier.points, frontier.weights], axis=1),
+                    show_table(styled(pd.concat([frontier.points, frontier.weights], axis=1),
                                         pct_cols=["target_return", "expected_return", "volatility",
                                                   *frontier.weights.columns], num_cols=["sharpe"]))
             st.info(
@@ -526,7 +608,7 @@ if dataset is not None:
             bench_named = bench_returns.rename(f"{benchmark} (buy & hold)") if bench_returns is not None else None
             with guarded("Backtest summary"):
                 table = backtest_summary(results, rf_annual=rf, benchmark=bench_named)
-                st.dataframe(styled(table, pct_cols=["annual_return", "cagr", "volatility", "max_drawdown",
+                show_table(styled(table, pct_cols=["annual_return", "cagr", "volatility", "max_drawdown",
                                                      "total_costs"],
                                     num_cols=["sharpe", "annual_turnover"],
                                     int_cols=["observations", "rebalances", "skipped_rebalances"]))
@@ -556,7 +638,7 @@ if dataset is not None:
                 st.error("The fast SMA must be shorter than the slow SMA.")
             else:
                 status = trend_status(data.prices, int(fast), int(slow))
-                st.dataframe(styled(status, pct_cols=["distance_from_slow"],
+                show_table(styled(status, pct_cols=["distance_from_slow"],
                                     money_cols=["price", f"sma_{fast}", f"sma_{slow}"]))
                 px = data.prices[trend_asset]
                 events = crosses(px, int(fast), int(slow))
@@ -564,7 +646,7 @@ if dataset is not None:
                                                         f"SMA {slow}": sma(px, int(slow))},
                                                    events=events, mode=mode), width="stretch")
                 with st.expander(f"Crosses for {trend_asset} ({len(events)})"):
-                    st.dataframe(events, hide_index=True)
+                    show_table(events, hide_index=True)
 
 # --- Technical analysis --------------------------------------------------------- #
     with tab_ta:
@@ -589,7 +671,7 @@ if dataset is not None:
                                           bb_window=int(bb_n), bb_k=bb_k, macd_signal_kind=macd_kind,
                                           rsi_method=rsi_method)
             st.subheader(f"{ta_asset}: latest readings ({px.index[-1].date()})")
-            st.dataframe(readings)
+            show_table(readings)
             events = ta.technical_signals(px, rsi_window=int(rsi_window), rsi_upper=rsi_hi, rsi_lower=rsi_lo,
                                           bb_window=int(bb_n), bb_k=bb_k, macd_signal_kind=macd_kind,
                                           rsi_method=rsi_method)
@@ -598,7 +680,7 @@ if dataset is not None:
                 rsi_line=ta.rsi(px, int(rsi_window), rsi_method), ema_lines={"EMA 20": ta.ema(px, 20)},
                 rsi_levels=(rsi_lo, rsi_hi), events=events, mode=mode), width="stretch")
             with st.expander(f"Signal log ({len(events)} events)"):
-                st.dataframe(events.iloc[::-1], hide_index=True)
+                show_table(events.iloc[::-1], hide_index=True)
 
         st.subheader("Candlestick patterns")
         ohlc_data = None
@@ -627,16 +709,228 @@ if dataset is not None:
                                                          title=f"{ohlc_data.ticker}: daily candles"), width="stretch")
                 if ohlc_data.dropped_rows:
                     st.caption(f"{ohlc_data.dropped_rows} incomplete day(s) were dropped, not filled.")
-                st.dataframe(shown.iloc[::-1], hide_index=True)
+                show_table(shown.iloc[::-1], hide_index=True)
                 st.caption("Hammer, hanging man and doji need confirmation by the next session before acting.")
                 if "Volume" in frame:
                     vc = ta.volume_confirmation(frame["Close"], frame["Volume"])
                     st.caption("Volume confirmation (last 10 days): a move on above-average volume is strong.")
-                    st.dataframe(vc.iloc[-10:].iloc[::-1], width="stretch")
+                    show_table(vc.iloc[-10:].iloc[::-1], width="stretch")
 
 # --- Valuation (fundamental analysis) ------------------------------------------------ #
-with tab_fa:
-    st.caption("Intrinsic value per share from the course models. Defaults reproduce the lecture examples. "
+POPULAR = {
+    "RELIANCE.NS": "Reliance Industries", "TCS.NS": "Tata Consultancy Services", "HDFCBANK.NS": "HDFC Bank",
+    "INFY.NS": "Infosys", "ITC.NS": "ITC", "ICICIBANK.NS": "ICICI Bank", "SBIN.NS": "State Bank of India",
+    "HINDUNILVR.NS": "Hindustan Unilever", "BHARTIARTL.NS": "Bharti Airtel", "LT.NS": "Larsen & Toubro",
+    "MARUTI.NS": "Maruti Suzuki", "SUNPHARMA.NS": "Sun Pharma", "ASIANPAINT.NS": "Asian Paints",
+    "TITAN.NS": "Titan", "AAPL": "Apple", "MSFT": "Microsoft",
+}
+# Suggested comparison companies; the user can change them.
+PEERS = [["TCS.NS", "INFY.NS", "HCLTECH.NS", "WIPRO.NS"], ["HDFCBANK.NS", "ICICIBANK.NS", "SBIN.NS", "KOTAKBANK.NS"],
+         ["HINDUNILVR.NS", "ITC.NS", "NESTLEIND.NS", "BRITANNIA.NS"], ["MARUTI.NS", "M&M.NS", "HYUNDAI.NS"],
+         ["SUNPHARMA.NS", "CIPLA.NS", "DRREDDY.NS"], ["ASIANPAINT.NS", "BERGEPAINT.NS", "KANSAINER.NS"],
+         ["RELIANCE.NS", "ONGC.NS", "IOC.NS", "BPCL.NS"], ["AAPL", "MSFT", "GOOGL"]]
+SYMBOLS = {"INR": "₹", "USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥"}
+
+
+@st.cache_data(ttl=24 * 3600, show_spinner="Finding the company…")
+def cached_symbol(text: str) -> str:
+    return text if text in POPULAR else fund.find_symbol(text, known=POPULAR)
+
+
+def company_valuation() -> None:
+    """Pick a company, download its accounts and show what it may be worth."""
+    c1, c2 = st.columns([4, 1], vertical_alignment="bottom")
+    picked = c1.selectbox(
+        "1 · Pick a company, or type any name and press Enter", list(POPULAR), index=None, key="co_pick",
+        format_func=lambda t: f"{POPULAR[t]} ({t})" if t in POPULAR else t, accept_new_options=True,
+        placeholder="e.g. Reliance or Tata Steel",
+        help="Indian listings are preferred. For another listing type its Yahoo symbol, e.g. TCS.BO.")
+    if c2.button("Get its numbers", type="primary", width="stretch", key="co_go", disabled=not picked):
+        with guarded("Company data"):
+            st.session_state["company"] = cached_fundamentals(cached_symbol(picked))
+    company = st.session_state.get("company")
+    if company is None:
+        st.info("The app downloads the company's annual accounts, dividends and share price, then estimates what "
+                "one share is worth. You don't need to type any figures.")
+        return
+
+    t = company.ticker
+    cur = SYMBOLS.get(company.currency, company.currency + " ")
+    unit, unit_name = (1e7, "₹ crore") if company.currency == "INR" else (1e6, f"{company.currency} million")
+    corrected = st.session_state.get("co_fix", {}).get(t)
+    if corrected:
+        company = fund.with_corrections(company, **corrected)
+
+    st.subheader(company.name)
+    st.caption(f"{t} · {company.sector or 'industry not given'} · accounts for the year ended "
+               f"{company.year_end:%d %b %Y}")
+    ratios = company.multiples()
+
+    def text(x: float, form: str) -> str:
+        return form.format(x) if np.isfinite(x) else "n/a"
+
+    c = st.columns(5)
+    c[0].metric("Share price", f"{cur}{company.price:,.2f}")
+    c[1].metric("Profit per share", f"{cur}{company.eps:,.2f}", help="Net profit ÷ number of shares (EPS).")
+    c[2].metric("Price ÷ profit (P/E)", text(ratios["P/E"], "{:.1f}×"),
+                help="How many years of today's profit you pay for one share.")
+    c[3].metric("Dividend, last 12 months", f"{cur}{company.dividend_per_share:,.2f}")
+    c[4].metric("Return on equity", text(company.roe, "{:.1%}"),
+                help="Profit earned each year on shareholders' money (ROE).")
+    for note in company.notes:
+        st.caption(note)
+    if company.missing:
+        st.warning("Not reported by the source: " + ", ".join(fund.LABELS[m] for m in company.missing)
+                   + ". You can type these in under **Check or correct the numbers**.")
+
+    # --- assumptions --- #
+    st.markdown("#### 2 · Your view of the future")
+    st.caption("The accounts give the past. These three guesses decide the answer, so try different values.")
+    index = "^NSEI" if t.endswith((".NS", ".BO")) else "^GSPC"
+    try:
+        beta = cached_beta(t, index, str(dt.date.today()))
+        beta_note = f"beta {beta:.2f}, measured from 3 years of daily prices"
+    except QuantEdgeError:
+        beta, beta_note = 1.0, "beta 1.00 assumed, because price history could not be downloaded"
+    premium = custom_premium if custom_premium is not None else 0.07
+    k_default = fa.capm_required_return(rf, beta, premium)
+    g_default = fund.suggested_growth(company)
+    c1, c2, c3 = st.columns(3)
+    growth = c1.slider("Growth for the next 5 years (% a year)", -10.0, 30.0,
+                       round(g_default * 100 * 2) / 2 if np.isfinite(g_default) else 5.0, 0.5,
+                       key=f"co_g_{t}") / 100
+    long_run = c2.slider("Growth after that, forever (% a year)", 0.0, 8.0, 5.0 if index == "^NSEI" else 3.0, 0.5,
+                         key=f"co_lg_{t}", help="Should not exceed the growth of the whole economy.") / 100
+    k = c3.slider("Return you need (% a year)", 5.0, 25.0, min(max(round(k_default * 200) / 2, 5.0), 25.0), 0.5,
+                  key=f"co_k_{t}", help="What you want to earn for taking the risk. Higher = lower fair value.") / 100
+    past = f"Sales grew {company.sales_growth:.1%} a year over the accounts shown" if np.isfinite(
+        company.sales_growth) else "No sales history"
+    st.caption(f"Starting points: {past} (kept between 0 and 15%). Return needed = {rf:.1%} risk-free + "
+               f"{beta:.2f} × {premium:.1%} market premium = {k_default:.1%} ({beta_note}).")
+    if index != "^NSEI":
+        st.caption("The risk-free rate in the sidebar is set for India; change it for a company listed elsewhere.")
+
+    # --- peers --- #
+    suggested = next(([p for p in group if p != t] for group in PEERS if t in group), [])
+    peer_names = st.multiselect("Similar companies to compare with", sorted({*suggested, *POPULAR} - {t}),
+                                default=suggested, key=f"co_peers_{t}", accept_new_options=True, max_selections=6,
+                                help="Type any company. Their price ratios are applied to this company's figures.")
+    peers = []
+    for name in peer_names:
+        try:
+            symbol = cached_symbol(name)
+            if symbol != t:
+                peers.append(cached_fundamentals(symbol))
+        except QuantEdgeError as exc:
+            st.caption(f"{name} skipped: {exc}")
+
+    # --- answer --- #
+    settings = dict(growth=growth, years=5, long_run_growth=long_run, cost_of_equity=k)
+    estimates = fund.estimate_values(company, peers, **settings)
+    used = pd.Series({e.method: e.value for e in estimates if e.used}, dtype=float)
+    st.markdown("#### 3 · What one share may be worth")
+    if used.empty:
+        st.warning("No method suits this company with the numbers available. The reasons are below.")
+    else:
+        low, high = used.min(), used.max()
+        span = f"{cur}{low:,.0f}" if len(used) == 1 else f"{cur}{low:,.0f} to {cur}{high:,.0f}"
+        reading = {"cheap": "Today's price is **below every estimate**, so the share looks cheap on these assumptions.",
+                   "expensive": "Today's price is **above every estimate**, so the share looks expensive on these "
+                                "assumptions.",
+                   "mixed": "Today's price is **inside the range**, so the methods disagree and there is no clear "
+                            "answer."}[fund.verdict(list(used), company.price)]
+        c1, c2 = st.columns(2)
+        c1.metric("Estimated value", span)
+        c2.metric("Price today", f"{cur}{company.price:,.0f}")
+        st.markdown(reading)
+        st.plotly_chart(charts.fair_value_chart(used, company.price, currency=cur, mode=mode), width="stretch")
+    st.dataframe(pd.DataFrame({
+        "Method": [e.method for e in estimates],
+        "Value per share": [f"{cur}{e.value:,.0f}" if np.isfinite(e.value) else "not available" for e in estimates],
+        "Counted": ["Yes" if e.used else "No" for e in estimates],
+        "Why": [e.reason for e in estimates]}), hide_index=True, width="stretch")
+    needed = fund.implied_growth(company, years=5, long_run_growth=long_run, cost_of_equity=k)
+    if np.isfinite(needed):
+        st.info(f"**What the price assumes:** on the cash-flow method, today's price makes sense only if cash flow "
+                f"changes by about **{needed:+.0%} a year** for 5 years."
+                + (f" Its sales have grown {company.sales_growth:.0%} a year." if np.isfinite(company.sales_growth)
+                   else ""))
+    st.caption("An estimate for learning, not investment advice. Small changes in the three guesses move the "
+               "answer a lot.")
+
+    # --- details --- #
+    with st.expander("See how the values were worked out"):
+        st.markdown("""
+- **Future cash flows:** the cash left after running and expanding the business, projected forward, then reduced
+  because money later is worth less than money now. Debt is taken off and the rest is divided by the shares.
+- **Future dividends:** the same idea, using only the dividends paid to you.
+- **Peers' ratios:** if similar companies sell for 25 times profit, what would this one sell for at 25 times?
+""")
+        rate, how = fund.wacc(company, k)
+        for e in estimates:
+            if e.detail is None:
+                continue
+            total = e.method == fund.CASH_FLOW
+            scale, label = (unit, unit_name) if total else (1.0, f"{cur.strip()} per share")
+            st.markdown(f"**{e.method}** ({label})")
+            st.caption(f"Discounted at {rate:.1%}: {how}" if total else f"Discounted at {k:.1%}, the return you need.")
+            schedule = e.detail.schedule
+            show = pd.DataFrame({"Cash": schedule["cash_flow"] / scale, "Worth today": schedule["present_value"] / scale})
+            show.index = [f"Year {i}" for i in show.index]
+            show.loc["All later years"] = [np.nan, e.detail.pv_terminal / scale]
+            show.loc["Total"] = [np.nan, e.detail.value / scale]
+            if total:
+                claims = company.claims_before_shareholders
+                show.loc["Less net debt and minority interest"] = [np.nan, -claims / scale]
+                show.loc["Left for shareholders"] = [np.nan, (e.detail.value - claims) / scale]
+            st.table(show.style.format("{:,.2f}" if not total else "{:,.0f}", na_rep=""))
+        if peers:
+            st.markdown("**Price ratios**")
+            st.table(pd.DataFrame({p.name: p.multiples() for p in [company, *peers]}).T
+                     .style.format("{:.1f}×", na_rep="n/a"))
+
+    with st.expander(f"See the accounts, year by year ({unit_name})"):
+        names = [n for n in fund.LABELS if company.annual[n].notna().any()]
+        history = (company.annual[names] / unit).rename(columns=fund.LABELS)
+        if company.annual["fcff"].notna().any() and not company.is_financial:
+            history["Free cash flow"] = company.annual["fcff"] / unit
+        history.index = [f"{d:%b %Y}" for d in history.index]
+        st.table(history.T.style.format("{:,.0f}", na_rep="not reported"))
+
+    with st.expander("Check or correct the numbers"):
+        base = t.rsplit(".", 1)[0]
+        links = f"[Yahoo Finance](https://finance.yahoo.com/quote/{t}/financials/)"
+        if index == "^NSEI":
+            links += f" · [Screener](https://www.screener.in/company/{base}/consolidated/)"
+        st.markdown(f"Compare with: {links}")
+        st.caption("Companies publish their accounts as PDF reports in many different layouts, which a program cannot "
+                   "read reliably. The app therefore uses Yahoo Finance's copy of those accounts. If a figure "
+                   "differs from the annual report, change it here and press Apply.")
+        with st.form(f"co_form_{t}"):
+            figures = pd.DataFrame({"Figure": [*(f"{v} ({unit_name})" for v in fund.LABELS.values()),
+                                               f"Shares ({'crore' if unit == 1e7 else 'million'})",
+                                               f"Dividend per share ({cur.strip()})"],
+                                    "Value": [*(company.latest[n] / unit for n in fund.LABELS),
+                                              company.shares / unit, company.dividend_per_share]})
+            edited = st.data_editor(figures, hide_index=True, disabled=["Figure"], width="stretch",
+                                    key=f"co_edit_{t}",
+                                    column_config={"Value": st.column_config.NumberColumn(format="%.2f")})
+            if st.form_submit_button("Apply"):
+                values = edited["Value"].astype(float).to_numpy()
+                fix = {"totals": {n: v * unit for n, v in zip(fund.LABELS, values)},
+                       "shares": values[-2] * unit, "dividend_per_share": values[-1]}
+                with guarded("Corrections"):
+                    fund.with_corrections(company, **fix)      # refuse impossible values before storing them
+                    st.session_state.setdefault("co_fix", {})[t] = fix
+                    st.rerun()
+        if corrected and st.button("Go back to the downloaded numbers", key=f"co_reset_{t}"):
+            st.session_state["co_fix"].pop(t)
+            st.rerun()
+
+
+def textbook_calculator() -> None:
+    """The course models with typed-in inputs; defaults are the lecture problems."""
+    st.caption("Type your own numbers into the course models. Defaults reproduce the lecture examples. "
                "Signal: intrinsic value above the market price → Buy; below → Sell.")
     model = st.radio("Model", ["Multistage dividend discount", "Payout & ROE driven DDM", "Free cash flow (DCF)",
                                "Relative valuation (multiples)", "Quick tools"], horizontal=True, key="fa_model")
@@ -661,7 +955,7 @@ with tab_fa:
             c3.metric("Signal", fa.valuation_signal(res.value, price))
         st.plotly_chart(charts.dcf_chart(res.schedule, res.pv_terminal, mode=mode), width="stretch")
         sched = res.schedule.rename(columns={"cash_flow": unit})
-        st.dataframe(styled(sched, pct_cols=["growth"], money_cols=[unit, "present_value"],
+        show_table(styled(sched, pct_cols=["growth"], money_cols=[unit, "present_value"],
                             num_cols=["discount_factor"]))
         st.caption(f"Terminal value at year {len(res.schedule)}: {res.terminal_value:,.2f} "
                    f"(next {unit} {res.terminal_cash_flow:,.2f} growing at {res.terminal_growth:.2%}); "
@@ -753,7 +1047,7 @@ with tab_fa:
             price = st.number_input("Market price", 0.01, 1e7, 170.0, key="rv_price")
             table = fa.relative_valuation(company, dict(zip(peers["multiple"], peers["peer_value"].astype(float))),
                                           market_price=price)
-            st.dataframe(styled(table, pct_cols=["upside"], money_cols=["implied_price", "company_metric"],
+            show_table(styled(table, pct_cols=["upside"], money_cols=["implied_price", "company_metric"],
                                 num_cols=["peer_multiple"]))
             c1, c2 = st.columns(2)
             g = pct_input("Expected EPS growth for PEG (%)", 15.0, key="rv_g")
@@ -790,6 +1084,18 @@ with tab_fa:
             req = required_return_widget("qt_hpr", 0.12)
             st.metric("Expected HPR", f"{hpr:.2%}", f"{fa.return_signal(hpr, req)} (k = {req:.2%})")
 
+
+with tab_fa:
+    st.markdown("**What is a share really worth, compared with its price?**")
+    fa_mode = st.segmented_control("What would you like to do?", ["Value a company", "Textbook calculator"],
+                                   default="Value a company", key="fa_mode", label_visibility="collapsed",
+                                   required=True)
+    if fa_mode == "Textbook calculator":
+        textbook_calculator()
+    else:
+        with guarded("Valuation"):
+            company_valuation()
+
 # --- Performance measurement ----------------------------------------------------- #
 with tab_ppm:
     ppm_mode = st.radio("Input", ["From loaded data", "From summary statistics (lecture problems)"],
@@ -809,7 +1115,7 @@ with tab_ppm:
             frame = pd.DataFrame({"return": clean["return_%"].to_numpy() / 100, "beta": clean["beta"].to_numpy(),
                                   "std": clean["std_%"].to_numpy() / 100}, index=clean["portfolio"].astype(str))
             table = ppm.measures_from_summary(frame, market_return=m_ret, market_std=m_sd, risk_free=rf_s)
-            st.dataframe(styled(table, pct_cols=["return", "std", "excess_return", "treynor", "jensen_alpha",
+            show_table(styled(table, pct_cols=["return", "std", "excess_return", "treynor", "jensen_alpha",
                                                  "m_squared", "m_squared_vs_market"],
                                 num_cols=["beta", "sharpe", "r_squared"], int_cols=["sharpe_rank", "treynor_rank"],
                                 extra={"systematic_variance": "{:.4f}", "unsystematic_variance": "{:.4f}"}))
@@ -837,7 +1143,7 @@ with tab_ppm:
             port_p, bench_p = ppm.periodic_returns(port, freq), ppm.periodic_returns(bench, freq)
             table = ppm.performance_measures(port_p, bench_p, rf_annual=rf, periods_per_year=periods,
                                              min_observations=12)
-            st.dataframe(styled(table, pct_cols=["annual_return", "annual_excess_return", "volatility", "treynor",
+            show_table(styled(table, pct_cols=["annual_return", "annual_excess_return", "volatility", "treynor",
                                                  "jensen_alpha", "tracking_error", "m_squared",
                                                  "m_squared_vs_benchmark"],
                                 num_cols=["beta", "sharpe", "alpha_t_stat", "information_ratio", "r_squared"],
@@ -859,7 +1165,7 @@ with tab_ppm:
             model_key = ppm.TREYNOR_MAZUY if model_label.startswith("Treynor") else ppm.HENRIKSSON_MERTON
             timing = ppm.market_timing(port_p, bench_p, rf_annual=rf, model=model_key, periods_per_year=periods,
                                        min_observations=12)
-            st.dataframe(styled(timing.table, num_cols=["alpha_t", "beta", "beta_t", "gamma_t", "r_squared",
+            show_table(styled(timing.table, num_cols=["alpha_t", "beta", "beta_t", "gamma_t", "r_squared",
                                                         "up_market_beta"], int_cols=["observations"],
                                 extra={"alpha": "{:.5f}", "gamma": "{:.4f}"}))
             st.caption(f"γ > 0 with t > 2 suggests timing ability. {timing.up_periods} up-market and "
@@ -891,12 +1197,16 @@ with tab_method:
   lecture), RSI (14, simple averages), candlestick patterns with a prior-trend filter.
 - Valuation: zero-growth, Gordon, multistage and payout/ROE-driven DDM, PVGO, FCFF/FCFE DCF, justified P/E and
   peer multiples.
+- Company data: annual accounts, dividends, shares and price from Yahoo Finance; accounts in another currency are
+  converted at the latest rate. Missing lines are shown as not reported. Cash-flow method: average free cash flow
+  (FCFF) of up to 3 years, discounted at WACC, less net debt and minority interest. Dividends count only when at
+  least 25% of profit is paid out. Peer method: median ratio.
 - Performance: Sharpe, Treynor, Jensen's alpha (with t-stat), information ratio, M², systematic vs unsystematic
   risk, Treynor-Mazuy and Henriksson-Merton market timing.
 
 **Limitations.** Expected returns estimated from history are very noisy and optimised weights are highly
 sensitive to them. yfinance is an unofficial data source. Backtests ignore taxes, slippage beyond the fixed cost,
 and liquidity. Technical signals are shown for learning and are not evidence of an edge. Valuation outputs are
-only as good as the growth and discount-rate assumptions typed in. Past performance does not predict future
+only as good as the growth and discount-rate assumptions chosen. Past performance does not predict future
 results.
 """)
