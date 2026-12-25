@@ -38,13 +38,13 @@ python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 pip install -e .
-pytest                             # 369 tests, fully offline
+pytest                             # 399 tests, fully offline
 streamlit run app/streamlit_app.py
 ```
 
 In the sidebar, enter Yahoo Finance symbols (e.g. `RELIANCE.NS, TCS.NS` with benchmark `^NSEI`)
 or upload a CSV of adjusted prices (first column `Date` as YYYY-MM-DD, one column per ticker).
-The **Valuation** tab and the summary-statistics mode of **Performance** work without any data.
+The **Valuation** tab downloads a company's accounts by name and values it; it and the summary-statistics mode of **Performance** work without any data.
 
 ### Using the library directly
 
@@ -73,7 +73,7 @@ adds `src/` to its import path when the package isn't installed, so `requirement
   (enforced by a test).
 * **Never fabricate data:** missing prices are dropped and reported, never filled; undefined
   statistics are `NaN`, never 0.
-* **Tested:** 369 offline tests, including three look-ahead-bias checks, a Ledoit-Wolf cross-check
+* **Tested:** 399 offline tests, including three look-ahead-bias checks, a Ledoit-Wolf cross-check
   against scikit-learn reference values, lecture examples for every v3 formula, and headless
   tests that drive the real dashboard.
 
@@ -85,7 +85,7 @@ Formulas, conventions and decisions: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.
 * yfinance is an unofficial data source; save the validated prices (download button) to reproduce results.
 * Backtests ignore taxes, slippage beyond a fixed cost rate, and liquidity.
 * Technical signals are shown for learning, not as evidence of an edge.
-* Valuations are only as good as the growth and discount-rate assumptions typed in.
+* Valuations are only as good as the growth and discount-rate assumptions chosen; company accounts come from Yahoo Finance, so check them against the annual report.
 
 ## Licence
 

@@ -2,6 +2,21 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [3.1.1] — 2026-12-25
+
+### Added
+- **Company data** (`fundamentals`): downloads a company's annual accounts, dividends, share count and price from
+  Yahoo Finance and values it by free cash flow, dividends and peer ratios. Accounts in another currency are
+  converted; missing lines are reported, never filled; methods that do not suit the company say why.
+- **Valuation tab:** pick a company or type its name, adjust three assumptions, and see a value range against
+  today's price, the growth that price implies, and the working. Downloaded figures can be corrected.
+- `charts.fair_value_chart`.
+
+### Changed
+- The lecture models moved to Valuation → Textbook calculator (same defaults).
+- Plain-language table headers with hover help, a one-line introduction on each tab, a start guide, and advanced
+  sidebar settings folded away.
+
 ## [3.0.0] — 2026-11-24
 
 ### Added — security analysis and performance measurement (SAPM lectures 22–32)
