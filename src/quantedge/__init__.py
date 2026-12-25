@@ -6,4 +6,4 @@ Layered package; lower layers never import higher ones:
 The Streamlit UI lives outside the package in app/ and only orchestrates.
 """
 
-__version__ = "3.1.1"
+__version__ = "3.2.0"

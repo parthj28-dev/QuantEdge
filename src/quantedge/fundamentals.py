@@ -468,9 +468,9 @@ def dividend_estimate(company: Fundamentals, *, growth: float, years: int, long_
 
 
 def peer_estimates(company: Fundamentals, peers: Sequence[Fundamentals]) -> list[Estimate]:
-    """Company metric x the median multiple of its peers: P/E, plus EV/EBITDA (or P/B for financials)."""
+    """Company metric x the median multiple of its peers: P/E and P/B, plus EV/EBITDA for non-financials."""
     out = []
-    for multiple in ("P/E", "P/B" if company.is_financial else "EV/EBITDA"):
+    for multiple in ("P/E", "P/B") if company.is_financial else ("P/E", "P/B", "EV/EBITDA"):
         method = f"Peers' {multiple}"
         values = [m for m in (p.multiples()[multiple] for p in peers) if math.isfinite(m) and m > 0]
         if not values:
@@ -486,8 +486,9 @@ def peer_estimates(company: Fundamentals, peers: Sequence[Fundamentals]) -> list
         except EstimationError:
             price = NAN
         ok = math.isfinite(price) and price > 0
+        hint = " Fits banks and asset-heavy firms best." if multiple == "P/B" and not company.is_financial else ""
         out.append(Estimate(method, price if ok else NAN, ok,
-                            f"Median of {len(values)} peer(s) is {median:.1f}x." if ok
+                            f"Median of {len(values)} peer(s) is {median:.1f}x.{hint}" if ok
                             else "The company's own profit, equity or debt figure is missing or negative."))
     return out
 
