@@ -258,3 +258,11 @@ def test_candlestick_and_dcf_and_sml_and_timing():
     m = pd.Series(np.linspace(-0.02, 0.02, 50))
     fig = charts.timing_scatter(0.5 * m, m, alpha=0.0, beta=0.5, gamma=0.0, model="treynor_mazuy")
     np.testing.assert_allclose(fig.data[1].y, 0.5 * np.asarray(fig.data[1].x))
+
+
+def test_fair_value_chart_shows_every_method_and_the_price():
+    fig = charts.fair_value_chart(pd.Series({"Cash": 120.0, "Peers": 80.0}), 100.0, currency="₹")
+    assert list(fig.data[0].x) == [120.0, 80.0]
+    assert fig.layout.shapes[0].x0 == 100.0
+    with pytest.raises(ValueError):
+        charts.fair_value_chart(pd.Series(dtype=float), 100.0)
