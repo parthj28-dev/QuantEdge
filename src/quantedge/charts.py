@@ -474,6 +474,25 @@ def dcf_chart(schedule: pd.DataFrame, pv_terminal: float, *, mode: str = "light"
     return _layout(fig, theme, title, "", "Present value per share", legend=False)
 
 
+def fair_value_chart(values: pd.Series, price: float, *, currency: str = "", mode: str = "light",
+                     title: str = "Fair value per share by method") -> go.Figure:
+    """One horizontal bar per method, with today's price as a dashed vertical line."""
+    theme = _theme(mode)
+    _require(values, "fair values")
+    fig = go.Figure(go.Bar(x=values.to_numpy(dtype=float), y=[str(i) for i in values.index], orientation="h",
+                           marker=dict(color=theme["series"][0], line=dict(width=0)), width=0.55,
+                           text=[f"{currency}{v:,.0f}" for v in values], textposition="outside", cliponaxis=False,
+                           hovertemplate="%{y}: " + currency + "%{x:,.2f}<extra></extra>"))
+    _layout(fig, theme, title, "Per share", "", legend=False)
+    fig.add_vline(x=price, line=dict(color=theme["series"][1], width=2, dash="dash"),
+                  annotation_text=f"Price today {currency}{price:,.0f}", annotation_position="top",
+                  annotation_font=dict(color=theme["ink"]))
+    fig.update_xaxes(range=[0, max(float(values.max()), price) * 1.18])
+    fig.update_yaxes(autorange="reversed")
+    fig.update_layout(height=150 + 55 * len(values), barcornerradius=4, hovermode="closest")
+    return fig
+
+
 def security_market_line(table: pd.DataFrame, *, rf: float, market_return: float, mode: str = "light",
                          title: str = "Return vs beta (security market line)") -> go.Figure:
     """Portfolios by beta and average return; the SML from rf through the market. Vertical
