@@ -735,7 +735,10 @@ POPULAR = {
 PEERS = [["TCS.NS", "INFY.NS", "HCLTECH.NS", "WIPRO.NS"], ["HDFCBANK.NS", "ICICIBANK.NS", "SBIN.NS", "KOTAKBANK.NS"],
          ["HINDUNILVR.NS", "ITC.NS", "NESTLEIND.NS", "BRITANNIA.NS"], ["MARUTI.NS", "M&M.NS", "HYUNDAI.NS"],
          ["SUNPHARMA.NS", "CIPLA.NS", "DRREDDY.NS"], ["ASIANPAINT.NS", "BERGEPAINT.NS", "KANSAINER.NS"],
-         ["RELIANCE.NS", "ONGC.NS", "IOC.NS", "BPCL.NS"], ["AAPL", "MSFT", "GOOGL"]]
+         ["ONGC.NS", "IOC.NS", "BPCL.NS", "HINDPETRO.NS"], ["TATASTEEL.NS", "JSWSTEEL.NS", "JINDALSTEL.NS", "SAIL.NS"],
+         ["NTPC.NS", "POWERGRID.NS", "TATAPOWER.NS"], ["ULTRACEMCO.NS", "AMBUJACEM.NS", "SHREECEM.NS"], ["AAPL", "MSFT", "GOOGL"]]
+# Reliance is telecom, retail and oil together, so it is compared with one company from each business.
+MIXED_PEERS = {"RELIANCE.NS": ["BHARTIARTL.NS", "DMART.NS", "IOC.NS"]}
 SYMBOLS = {"INR": "₹", "USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥"}
 
 
@@ -802,11 +805,13 @@ def company_valuation() -> None:
     premium = custom_premium if custom_premium is not None else 0.07
     k_default = fa.capm_required_return(rf, beta, premium)
     g_default = fund.suggested_growth(company)
+    ceiling = 5.0 if index == "^NSEI" else 3.0
+    long_default = min(ceiling, max(3.0, round(g_default * 200) / 2)) if np.isfinite(g_default) else ceiling
     c1, c2, c3 = st.columns(3)
     growth = c1.slider("Growth for the next 5 years (% a year)", -10.0, 30.0,
                        round(g_default * 100 * 2) / 2 if np.isfinite(g_default) else 5.0, 0.5,
                        key=f"co_g_{t}") / 100
-    long_run = c2.slider("Growth after that, forever (% a year)", 0.0, 8.0, 5.0 if index == "^NSEI" else 3.0, 0.5,
+    long_run = c2.slider("Growth after that, forever (% a year)", 0.0, 8.0, long_default, 0.5,
                          key=f"co_lg_{t}", help="Should not exceed the growth of the whole economy.") / 100
     k = c3.slider("Return you need (% a year)", 5.0, 25.0, min(max(round(k_default * 200) / 2, 5.0), 25.0), 0.5,
                   key=f"co_k_{t}", help="What you want to earn for taking the risk. Higher = lower fair value.") / 100
@@ -814,13 +819,16 @@ def company_valuation() -> None:
         company.sales_growth) else "No sales history"
     st.caption(f"Starting points: {past} (kept between 0 and 15%). Return needed = {rf:.1%} risk-free + "
                f"{beta:.2f} × {premium:.1%} market premium = {k_default:.1%} ({beta_note}).")
+    if company.sales_growth > fund.MAX_DEFAULT_GROWTH:
+        st.caption("Past growth this fast often comes from a merger or a one-off jump, so 15% may still be too high.")
     if index != "^NSEI":
         st.caption("The risk-free rate in the sidebar is set for India; change it for a company listed elsewhere.")
 
     # --- peers --- #
-    suggested = next(([p for p in group if p != t] for group in PEERS if t in group), [])
+    suggested = MIXED_PEERS.get(t) or next(([p for p in group if p != t] for group in PEERS if t in group), [])
     peer_names = st.multiselect("Similar companies to compare with", sorted({*suggested, *POPULAR} - {t}),
-                                default=suggested, key=f"co_peers_{t}", accept_new_options=True, max_selections=6,
+                                default=suggested, key=f"co_peers_{t}",
+                                format_func=lambda p: POPULAR.get(p, p), accept_new_options=True, max_selections=6,
                                 help="Type any company. Their price ratios are applied to this company's figures.")
     peers = []
     for name in peer_names:
@@ -850,6 +858,9 @@ def company_valuation() -> None:
         c1.metric("Estimated value", span)
         c2.metric("Price today", f"{cur}{company.price:,.0f}")
         st.markdown(reading)
+        if company.price > 2 * high or company.price < low / 2:
+            st.warning("The gap is very large. That usually means these methods or guesses don't fit the company "
+                       "(heavy investment, uneven profits, unlike peers), not that the market is that wrong.")
         st.plotly_chart(charts.fair_value_chart(used, company.price, currency=cur, mode=mode), width="stretch")
     st.dataframe(pd.DataFrame({
         "Method": [e.method for e in estimates],
