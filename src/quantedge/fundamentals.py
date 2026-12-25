@@ -181,13 +181,56 @@ def yfinance_fundamentals(ticker: str) -> RawFundamentals:
             raise DataError(f"No recent price for {symbol}.")
         return float(closes.iloc[-1])
 
-    info = stock.info or {}
-    price = info.get("currentPrice") or info.get("regularMarketPrice")
+    income = stock.income_stmt
+    try:
+        info = dict(stock.info or {})
+    except Exception:       # Yahoo often refuses the profile page to cloud servers; the rest still works
+        info = {}
+    price = info.get("currentPrice") or info.get("regularMarketPrice") or last_close(ticker)
+    if not (info.get("currency") and info.get("financialCurrency") and info.get("sector")):
+        fill = _profile_without_info(stock, ticker)
+        info = {**fill, **{k: v for k, v in info.items() if v}}
     return RawFundamentals(
-        info=info, income=stock.income_stmt, balance=stock.balance_sheet, cashflow=stock.cashflow,
-        dividends=stock.dividends, price=float(price) if price else last_close(ticker),
-        fx=lambda a, b: last_close(f"{a}{b}=X"),
+        info=info, income=income, balance=stock.balance_sheet, cashflow=stock.cashflow,
+        dividends=stock.dividends, price=float(price), fx=lambda a, b: last_close(f"{a}{b}=X"),
     )
+
+
+def _profile_without_info(stock, ticker: str) -> dict[str, object]:
+    """Currency, name and sector from the endpoints that carry the accounts, the prices and the search box.
+    Whatever cannot be read is left out, and `build_fundamentals` decides whether that is acceptable."""
+    from yfinance.data import YfData
+
+    out: dict[str, object] = {}
+    try:
+        out["financialCurrency"] = statement_currency(YfData().get_raw_json(
+            f"https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{ticker}",
+            params={"symbol": ticker, "type": "annualNetIncome,annualCommonStockEquity", "period1": 1483142400,
+                    "period2": int(pd.Timestamp.now("UTC").timestamp())}))
+    except Exception:
+        pass
+    try:
+        out["currency"] = stock.history_metadata.get("currency")
+    except Exception:
+        pass
+    try:
+        match = next(q for q in yfinance_search(ticker) if q.get("symbol") == ticker)
+        out.update(longName=match.get("longname") or match.get("shortname"), sector=match.get("sector"))
+    except Exception:
+        pass
+    return {k: v for k, v in out.items() if v}
+
+
+def statement_currency(payload: Mapping) -> str | None:
+    """Currency code attached to the newest figure in Yahoo's accounts feed (None if absent)."""
+    newest = ("", None)
+    for series in payload["timeseries"]["result"]:
+        for key, points in series.items():
+            if key.startswith("annual"):
+                for point in points:
+                    if point and point.get("currencyCode"):
+                        newest = max(newest, (point["asOfDate"], point["currencyCode"]))
+    return newest[1]
 
 
 def yfinance_search(text: str) -> list[dict]:
@@ -288,7 +331,7 @@ def build_fundamentals(symbol: str, raw: RawFundamentals) -> Fundamentals:
         if reported.empty:
             raise DataError(f"{symbol}: the number of shares is not available.")
         shares = reported.iloc[-1]
-        notes.append("Share count is from the last balance sheet; a later split or bonus issue is not reflected.")
+        notes.append("Share count is from the last balance sheet, so very recent share issues or buybacks are not included.")
 
     sector = str(raw.info.get("sector") or "")
     if not sector:
