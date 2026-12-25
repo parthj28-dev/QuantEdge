@@ -16,6 +16,8 @@ against it (and so you can explain it in an interview without reading code).
            │
    charts.py              (Plotly figure builders — pure functions, no Streamlit)
            │
+   fundamentals.py        (v3.1: company accounts → fair-value estimates; uses data, valuation)
+           │
    valuation.py, technical.py, performance.py   (v3: FA, TA, portfolio performance measurement)
            │
    backtest.py            (walk-forward simulation)
@@ -82,6 +84,7 @@ quantedge/
 │   ├── frontier.py           efficient frontier by repeated constrained solves
 │   ├── backtest.py           walk-forward backtest, costs, drift, cash, strategy registry
 │   ├── valuation.py          [v3] DDM, PVGO, FCFF/FCFE DCF, justified P/E, peer multiples
+│   ├── fundamentals.py       [v3.1] company accounts, currency conversion, fair-value estimates
 │   ├── technical.py          [v3] EMA, Bollinger, MACD, RSI, signals, candlesticks, TRIN, volume
 │   ├── performance.py        [v3] Sharpe, Treynor, Jensen, IR, M², diversification, market timing
 │   └── charts.py             Plotly figures
@@ -248,6 +251,21 @@ The payout/ROE model makes a payout change move the dividend immediately and the
 later (lecture 22, problem 2). Lecture examples reproduced exactly in the tests: 3.92, 25, 54, 28.89,
 ~30.42, ₹168 (sell), 50.07 (sell), PVGO −11.11, P/E 11.43 and value 31.14.
 
+### 4.10b Company data and fair-value estimates (`fundamentals.py`, v3.1)
+
+`fetch_fundamentals(ticker)` returns annual accounts, 12-month dividends, shares and price from Yahoo Finance
+(injectable downloader). Accounts in another currency are converted at the latest rate; if the currency is unknown
+the download is refused. Missing lines stay `NaN` and are listed.
+
+| Method | Definition | Not used when |
+|---|---|---|
+| Future cash flows | mean FCFF of up to 3 years, grown 5 years, at WACC; less net debt and minority interest | financial company, missing lines, mean FCFF ≤ 0 |
+| Future dividends | two-stage DDM on 12-month dividends | no dividend, or payout < 25 % (shown, not counted) |
+| Peers' ratios | median peer P/E and EV/EBITDA (P/B for financials) × own figure | no peers, or own figure ≤ 0 |
+
+Starting assumptions: growth = past sales CAGR within 0–15 %; k = rf + β × 7 % with β from 3 years of daily returns.
+WACC uses market-value weights and interest / total debt. Implied growth solves the cash-flow method for today's price.
+
 ### 4.11 Technical analysis (`technical.py`, v3, lectures 26–29)
 
 | Indicator | Definition |
@@ -315,7 +333,8 @@ recovers both betas exactly on noiseless data, collinear regressors raise `Estim
 |---|---|---|
 | v1.0.0 | Data, metrics, CAPM, optimisation, frontier, backtest, charts, dashboard | 211 |
 | v2.0 / v2.1 | Ledoit-Wolf, Black-Litterman, risk-based portfolios, SMA indicators, cash, trend filter | — |
-| **v3.0.0** | v2.x features rebuilt from this specification (the v2.x commits are no longer on `main`), plus valuation, technical analysis, performance measurement, OHLCV data, 11-tab dashboard | 369 |
+| **v3.0.0** | v2.x features rebuilt from this specification (the v2.x commits are no longer on `main`), plus valuation, technical analysis, performance measurement, OHLCV data, 11-tab dashboard | 371 |
+| **v3.1.1** | Company data download, company valuation page, plain-language dashboard | 399 |
 
 ---
 
@@ -331,6 +350,7 @@ recovers both betas exactly on noiseless data, collinear regressors raise `Estim
 * Backtests assume execution at the close, a fixed cost rate, no taxes and fractional shares.
 * Technical-analysis signals are descriptive; they are not backtested here and are not evidence of an edge.
   Candlestick rules use fixed thresholds that analysts apply with judgement.
+* Company accounts are Yahoo Finance's copy and can differ from the annual report; the app lets users correct them.
 * Valuation outputs depend entirely on the growth, payout and discount-rate assumptions entered; the
   terminal value usually dominates.
 * Market-timing regressions need many periods and both up and down markets; daily data adds noise.
